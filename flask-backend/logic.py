@@ -473,9 +473,13 @@ def build_occupied(
     subgroups: Dict[str, Any],
     electives_subgrouplist: Dict[str, Any],
     chosen_elective_codes: List[str],
+    is_passout: bool = False,
 ) -> Set[str]:
     occupied: Set[str] = set()
-
+    if not batch:
+        if is_passout:
+            return occupied
+        raise ValueError("Batch is empty but student is not marked as passout — possible bug")
     sg_data = subgroups.get(batch)
     if not sg_data:
         raise ValueError(f"Batch '{batch}' not found in subgroups data")
@@ -804,6 +808,7 @@ class SlotFinder:
         sub2: str = "",
         sub3: str = "",
         course_ltp: Dict[str, int] = None,
+        is_passout: bool = False,
     ) -> Tuple[List[List[Dict]], List[List[Dict]]]:
 
         if course_ltp is None:
@@ -816,6 +821,7 @@ class SlotFinder:
             self.subgroups,
             self.electives_subgrouplist,
             chosen_elective_codes,
+            is_passout=is_passout,
         )
 
         subjects = [s for s in [sub1, sub2, sub3] if s]

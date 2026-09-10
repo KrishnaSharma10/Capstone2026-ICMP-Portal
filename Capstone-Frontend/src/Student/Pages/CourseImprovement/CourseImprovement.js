@@ -329,7 +329,7 @@ const CourseImprovement = () => {
       "message": "",
       "clashing": newTimeTable.some(event => event.clash),
       "new_time_table": newTimeTable,
-      "current_time_table": student.timeTableData,
+      "current_time_table": student.timeTableData || [],
       "elective_data": student.electiveData,
       "cgpa": cgpa
     };
@@ -498,7 +498,7 @@ const CourseImprovement = () => {
               {choices.length > 0 && <h1>Choose from one of these options:</h1>}
               {emptyChoices && <h1>No Options Found</h1>}
               {choices.map((val, index) => {
-                const combinedList = [...student.timeTableData, ...newTimeTable[index]];
+                const combinedList = [...(student.timeTableData || []), ...newTimeTable[index]];
                 return (
                   <div className='student-course-improvement-individual-choices-div' key={index}>
                     <h2>Option {index + 1}</h2>
@@ -511,7 +511,7 @@ const CourseImprovement = () => {
                       </div>
                     ))}
                     {(() => {
-                      const clashPairs = getClashDetails(student.timeTableData, newTimeTable[index]);
+                      const clashPairs = getClashDetails(student.timeTableData || [], newTimeTable[index]);
                       if (clashPairs.length === 0) {
                         return <h4 style={{ color: '#27ae60' }}>✅ No clashes</h4>;
                       }
