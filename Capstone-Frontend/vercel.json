@@ -1,0 +1,15 @@
+{
+  "redirects": [
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "icmpportal.vercel.app"
+        }
+      ],
+      "destination": "https://icmp.mlsctiet.com/$1",
+      "permanent": true
+    }
+  ]
+}
