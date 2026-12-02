@@ -146,6 +146,8 @@ def get_students():
     student_data         = data.get('studentData', {})
 
     subgroup        = student_data.get('subgroup', '')
+    academic_year   = student_data.get('academic_year', '')
+    is_passout      = (academic_year == 'Passout')
     elective_basket = student_data.get('elective_basket', {})
 
     # Handle both shapes: plain string OR {"main-elective": "..."} dict
@@ -185,6 +187,7 @@ def get_students():
         subject_codes[1],
         subject_codes[2],
         course_ltp=course_ltp,
+        is_passout=is_passout,
     )
 
     return jsonify({"newTimeTable": new_tt, "choices": choices})

@@ -181,12 +181,15 @@ const SignUp = () => {
       })
       .catch(() => toast.error("Failed to load subgroups"));
   }, []);
+
+  const isPassout = form.academic_year === "Passout";
+
   const yearFilteredSubgroups = subgroups.filter(function (sg) {
     return sg.charAt(0) === String(form.academic_year);
   });
 
   useEffect(function () {
-    if (yearFilteredSubgroups.length === 0) {
+    if (isPassout || yearFilteredSubgroups.length === 0) {
       if (form.subgroup !== "") setForm(function (f) { return { ...f, subgroup: "" }; });
       return;
     }
@@ -205,7 +208,7 @@ const SignUp = () => {
       if (!/^\d{10}$/.test(form.phone_number))    { toast.error("Enter a valid 10-digit phone number"); return false; }
     }
     if (step === 2) {
-      if (!form.subgroup) { toast.error("Please select a valid sub group"); return false; }
+      if (!isPassout && !form.subgroup) { toast.error("Please select a valid sub group"); return false; }
     }
     if (step === 3) {
       if (!form.thapar_email.endsWith("@thapar.edu")) { toast.error("Email must end with @thapar.edu");            return false; }
@@ -300,7 +303,7 @@ const SignUp = () => {
               </Field>
               <Field label="Academic Year">
                 <select value={form.academic_year} onChange={set("academic_year")}>
-                  {["1","2","3","4"].map(o => <option key={o} value={o}>{o}</option>)}
+                  {["1","2","3","4","Passout"].map(o => <option key={o} value={o}>{o}</option>)}
                 </select>
               </Field>
               <button type="button" className="icmp_login_submit_btn" onClick={nextStep}>
@@ -325,7 +328,11 @@ const SignUp = () => {
                 </Field>
               </div>
               <Field label="Sub Group">
-                {subgroups.length === 0 ? (
+                {isPassout ? (
+                  <div className="icmp_combobox_empty_static">
+                    Not applicable for passout students
+                  </div>
+                ) : subgroups.length === 0 ? (
                   <select disabled>
                     <option>Loading...</option>
                   </select>
