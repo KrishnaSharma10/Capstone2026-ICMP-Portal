@@ -22,7 +22,7 @@ func ConnectMongo() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	client, err := mongo.Connect(ctx, options.Client().ApplyURI(os.Getenv("MONGO_URI")))
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(os.Getenv("MONGO_URI")).SetMaxConnIdleTime(30 * time.Second).SetHeartbeatInterval(10 * time.Second))
 	if err != nil {
 		log.Fatal("MongoDB Connection Error:", err)
 	}

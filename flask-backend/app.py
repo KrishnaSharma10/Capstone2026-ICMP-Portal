@@ -137,9 +137,14 @@ CORS(app, resources={r"/*": {"origins": "*"}})
 sf = logic.SlotFinder(subgroups, courses, electives, electives_subgrouplist)
 
 
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"status": "ok"}), 200
+
+
 @app.route("/", methods=["POST"])
 def get_students():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     print('\n\n', data, '\n\n')
 
     selected_course_data = data.get('selectedCourseData', [])
@@ -188,6 +193,7 @@ def get_students():
         subject_codes[2],
         course_ltp=course_ltp,
         is_passout=is_passout,
+        student_timetable=student_data.get("timeTableData", []),
     )
 
     return jsonify({"newTimeTable": new_tt, "choices": choices})

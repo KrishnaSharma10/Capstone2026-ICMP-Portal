@@ -426,6 +426,7 @@
 
 
 import json
+import time
 from itertools import product
 from typing import Dict, List, Set, Any, Optional, Tuple
 
@@ -464,6 +465,24 @@ def slot_to_display(slot: str) -> Tuple[str, str]:
     time = SLOT_TIMES.get(int(num), slot)
     return day, time
 
+REVERSE_DAY_MAP = {v.lower(): k for k, v in DAY_MAP.items()}
+REVERSE_SLOT_TIMES = {v.lower(): str(k) for k, v in SLOT_TIMES.items()}
+
+def build_occupied_from_timetable(time_table_data: Optional[List[Dict[str, Any]]]) -> Set[str]:
+    occupied: Set[str] = set()
+    if not time_table_data:
+        return occupied
+    for ev in time_table_data:
+        if not isinstance(ev, dict):
+            continue
+        day_str = str(ev.get("day", "")).strip().lower()
+        hour_str = str(ev.get("hour", "")).strip().lower()
+        day_code = REVERSE_DAY_MAP.get(day_str)
+        slot_num = REVERSE_SLOT_TIMES.get(hour_str)
+        if day_code and slot_num:
+            occupied.add(f"{day_code}-{slot_num}")
+    return occupied
+
 # ---------------------------------------------------------------------------
 # Occupancy builder
 # ---------------------------------------------------------------------------
@@ -474,15 +493,18 @@ def build_occupied(
     electives_subgrouplist: Dict[str, Any],
     chosen_elective_codes: List[str],
     is_passout: bool = False,
+    student_timetable: Optional[List[Dict[str, Any]]] = None,
 ) -> Set[str]:
     occupied: Set[str] = set()
     if not batch:
         if is_passout:
             return occupied
-        raise ValueError("Batch is empty but student is not marked as passout — possible bug")
+        print("Warning: Batch is empty and student is not marked as passout; falling back to student timetable")
+        return build_occupied_from_timetable(student_timetable)
     sg_data = subgroups.get(batch)
     if not sg_data:
-        raise ValueError(f"Batch '{batch}' not found in subgroups data")
+        print(f"Warning: Batch '{batch}' not found in subgroups data; falling back to student timetable")
+        return build_occupied_from_timetable(student_timetable)
 
     for cat in ("lecture", "lab", "tutorial"):
         for subject_slots in sg_data.get(cat, {}).values():
@@ -581,125 +603,157 @@ def find_combinations(
     allow_clash: bool = False,
     max_results: int = 5,
     existing_results: int = 0,
+    time_limit_sec: float = 15.0,
+    max_nodes: int = 200000,
 ) -> List[Dict]:
     results = []
     needed = max_results - existing_results
+    if needed <= 0:
+        return results
 
     # Pre-build student's lecture-only slots for lec-vs-lec clash validation
     student_lec_slots = build_lecture_occupied(student_batch, subgroups) if student_batch else base_occupied
+    non_lec_base = base_occupied - student_lec_slots
 
-    subject_components = {}
+    full_occ_cache: Dict[str, Set[str]] = {}
+    def get_full_occ(sg: str) -> Set[str]:
+        if sg not in full_occ_cache:
+            full_occ_cache[sg] = build_full_occupied(sg, subgroups)
+        return full_occ_cache[sg]
+
+    # Pre-filter and deduplicate per-subject component options before backtracking
+    subject_options: Dict[str, List[Dict[str, Any]]] = {}
     for subj in subjects:
         lec_sgs, lab_sgs, tut_sgs = pre_group_subgroups(subj, subgroups, courses)
-        subject_components[subj] = {
-            "lecture":  lec_sgs,
-            "lab":      lab_sgs,
-            "tutorial": tut_sgs,
-        }
 
-    def backtrack(
-        idx: int,
-        occupied: Set[str],   # base_occupied + ALL slots of previously added subjects
-        base_occ: Set[str],   # original base_occupied, never modified
-        assignment: List[Dict],
-        has_clash: bool,
-    ):
-        if len(results) >= needed:
-            return
+        # 1. Pre-filter lectures (Rule 5) and deduplicate by slot set
+        valid_lecs = []
+        seen_lec_fs = set()
+        if lec_sgs:
+            for sg in lec_sgs:
+                slots = get_slots_for_component(sg, subj, "lecture", subgroups)
+                if not slots:
+                    slots = get_slots_for_component(sg, subj, "elective", subgroups)
+                if not slots.isdisjoint(non_lec_base):
+                    continue
+                clash = slots & student_lec_slots
+                if len(clash) > 1:
+                    continue
+                if len(clash) == 1 and not allow_clash:
+                    continue
+                fs = frozenset(slots)
+                if fs not in seen_lec_fs:
+                    seen_lec_fs.add(fs)
+                    valid_lecs.append((sg, slots, clash))
+        else:
+            valid_lecs.append((None, set(), set()))
 
-        if idx == len(subjects):
-            results.append(assignment.copy())
-            return
+        # 2. Pre-filter labs (Rule 3) and deduplicate by slot set
+        valid_labs = []
+        seen_lab_fs = set()
+        if lab_sgs:
+            for sg in lab_sgs:
+                slots = get_slots_for_component(sg, subj, "lab", subgroups)
+                lab_forbidden = base_occupied | (get_full_occ(sg) - slots)
+                if not slots.isdisjoint(lab_forbidden):
+                    continue
+                fs = frozenset(slots)
+                if fs not in seen_lab_fs:
+                    seen_lab_fs.add(fs)
+                    valid_labs.append((sg, slots))
+        else:
+            valid_labs.append((None, set()))
 
-        subj = subjects[idx]
-        comps = subject_components[subj]
+        # 3. Pre-filter tutorials (Rule 4) and deduplicate by slot set
+        valid_tuts = []
+        seen_tut_fs = set()
+        if tut_sgs:
+            for sg in tut_sgs:
+                slots = get_slots_for_component(sg, subj, "tutorial", subgroups)
+                tut_forbidden = base_occupied | (get_full_occ(sg) - slots)
+                if not slots.isdisjoint(tut_forbidden):
+                    continue
+                fs = frozenset(slots)
+                if fs not in seen_tut_fs:
+                    seen_tut_fs.add(fs)
+                    valid_tuts.append((sg, slots))
+        else:
+            valid_tuts.append((None, set()))
 
-        lec_sgs = comps["lecture"]  or [None]
-        lab_sgs = comps["lab"]      or [None]
-        tut_sgs = comps["tutorial"] or [None]
-
-        for lec_sg, lab_sg, tut_sg in product(lec_sgs, lab_sgs, tut_sgs):
-
-            # --- collect slots per component ---
-            lec_slots = get_slots_for_component(lec_sg, subj, "lecture", subgroups) if lec_sg else set()
-            if not lec_slots and lec_sg:
-                lec_slots = get_slots_for_component(lec_sg, subj, "elective", subgroups)
-
-            lab_slots = get_slots_for_component(lab_sg, subj, "lab",      subgroups) if lab_sg else set()
-            tut_slots = get_slots_for_component(tut_sg, subj, "tutorial", subgroups) if tut_sg else set()
-
-            all_new_slots = lec_slots | lab_slots | tut_slots
-
-            # ── RULE 1: intra-subject component overlaps → hard reject ──────
+        # 4. Combine valid components checking Rule 1 (intra-subject disjointness)
+        opts = []
+        for (lec_sg, lec_slots, lec_clash), (lab_sg, lab_slots), (tut_sg, tut_slots) in product(
+            valid_lecs, valid_labs, valid_tuts
+        ):
             if not lab_slots.isdisjoint(lec_slots):
                 continue
             if not tut_slots.isdisjoint(lec_slots):
                 continue
             if not lab_slots.isdisjoint(tut_slots):
                 continue
+            all_new_slots = lec_slots | lab_slots | tut_slots
+            opts.append({
+                "entry": {
+                    "subject":        subj,
+                    "lecture_sg":     lec_sg,
+                    "lab_sg":         lab_sg,
+                    "tutorial_sg":    tut_sg,
+                    "lecture_slots":  lec_slots,
+                    "lab_slots":      lab_slots,
+                    "tutorial_slots": tut_slots,
+                    "clash_slots":    lec_clash,
+                },
+                "all_slots": all_new_slots,
+                "has_clash": len(lec_clash) == 1,
+            })
 
-            # ── RULE 2: inter-subject overlap (already added subjects) → hard reject ──
-            inter_subject_occupied = occupied - base_occ
-            if not all_new_slots.isdisjoint(inter_subject_occupied):
+        if not opts:
+            return []
+        subject_options[subj] = opts
+
+    deadline = time.monotonic() + time_limit_sec
+    nodes = 0
+    aborted = False
+
+    def backtrack(
+        idx: int,
+        inter_occupied: Set[str],
+        assignment: List[Dict],
+        has_clash: bool,
+    ):
+        nonlocal nodes, aborted
+        if len(results) >= needed or aborted:
+            return
+
+        if idx == len(subjects):
+            results.append(assignment.copy())
+            return
+
+        nodes += 1
+        if nodes > max_nodes or time.monotonic() > deadline:
+            aborted = True
+            return
+
+        subj = subjects[idx]
+        for opt in subject_options[subj]:
+            all_new_slots = opt["all_slots"]
+            # Rule 2: inter-subject overlap -> hard reject
+            if not all_new_slots.isdisjoint(inter_occupied):
                 continue
-
-            # ── RULE 3: lab slots must not clash with ANYTHING ───────────────
-            # Check against: student base + lab subgroup's full timetable
-            if lab_slots:
-                lab_sg_full = build_full_occupied(lab_sg, subgroups) - lab_slots if lab_sg else set()
-                lab_forbidden = base_occ | lab_sg_full
-                if not lab_slots.isdisjoint(lab_forbidden):
-                    continue
-
-            # ── RULE 4: tutorial slots must not clash with ANYTHING ──────────
-            # Check against: student base + tutorial subgroup's full timetable
-            if tut_slots:
-                tut_sg_full = build_full_occupied(tut_sg, subgroups) - tut_slots if tut_sg else set()
-                tut_forbidden = base_occ | tut_sg_full
-                if not tut_slots.isdisjoint(tut_forbidden):
-                    continue
-
-            # ── RULE 5: lecture clash — only allowed if it's lec-vs-lec ─────
-            # Max 1 lecture clash per subject, and ONLY against student's lecture slots
-            # (not against lab/tutorial slots of the base timetable)
-            lec_clash = lec_slots & student_lec_slots   # lec vs lec only
-            non_lec_base = base_occ - student_lec_slots  # lab+tut slots of base
-            if not lec_slots.isdisjoint(non_lec_base):
-                # Lecture of improvement subject hits a lab/tut of base → hard reject
-                continue
-            if len(lec_clash) > 1:
-                # More than 1 lecture slot of THIS subject clashes → hard reject
-                continue
-
-            this_subject_clashes = len(lec_clash) == 1
-            if this_subject_clashes and not allow_clash:
-                continue
-
-            entry = {
-                "subject":        subj,
-                "lecture_sg":     lec_sg,
-                "lab_sg":         lab_sg,
-                "tutorial_sg":    tut_sg,
-                "lecture_slots":  lec_slots,
-                "lab_slots":      lab_slots,
-                "tutorial_slots": tut_slots,
-                "clash_slots":    lec_clash,
-            }
-
-            new_occupied = occupied | all_new_slots
 
             backtrack(
                 idx + 1,
-                new_occupied,
-                base_occ,
-                assignment + [entry],
-                has_clash or this_subject_clashes,
+                inter_occupied | all_new_slots,
+                assignment + [opt["entry"]],
+                has_clash or opt["has_clash"],
             )
 
-            if len(results) >= needed:
+            if len(results) >= needed or aborted:
                 return
 
-    backtrack(0, base_occupied, base_occupied, [], False)
+    backtrack(0, set(), [], False)
+    if aborted:
+        print(f"Warning: find_combinations hit search budget (nodes={nodes}, results={len(results)})")
     return results
 
 # ---------------------------------------------------------------------------
@@ -809,6 +863,7 @@ class SlotFinder:
         sub3: str = "",
         course_ltp: Dict[str, int] = None,
         is_passout: bool = False,
+        student_timetable: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[List[List[Dict]], List[List[Dict]]]:
 
         if course_ltp is None:
@@ -822,6 +877,7 @@ class SlotFinder:
             self.electives_subgrouplist,
             chosen_elective_codes,
             is_passout=is_passout,
+            student_timetable=student_timetable,
         )
 
         subjects = [s for s in [sub1, sub2, sub3] if s]

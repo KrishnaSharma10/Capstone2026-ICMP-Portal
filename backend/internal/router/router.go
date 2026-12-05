@@ -20,6 +20,7 @@ func SetupRoutes() *fiber.App {
 	app.Use(cors.New(cors.Config{
 		AllowOriginsFunc: func(origin string) bool {
 			return origin == "http://localhost:3000" ||
+				origin == "https://icmp.mlsctiet.com" ||
 				origin == "https://capstone-react-frontend.onrender.com" ||
 				strings.HasSuffix(origin, ".vercel.app")
 		},
@@ -86,7 +87,7 @@ func SetupRoutes() *fiber.App {
 	//util routes
 	api.Get("/get-course-list", utilsHandler.GetCourseList)
 	api.Post("/get-application-details", utilsHandler.GetApplicationDetails)
-	api.Post("reject-application", utilsHandler.RejectApplicationById)
+	api.Post("/reject-application", utilsHandler.RejectApplicationById)
 	api.Post("/get-application-status", utilsHandler.GetApplicationStatusById)
 	api.Get("/get-all-applications", utilsHandler.GetAllApplications)
 	api.Get("/get-notification", utilsHandler.GetNotificationHandler)
